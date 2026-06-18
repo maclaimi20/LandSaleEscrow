@@ -1,97 +1,68 @@
-// Import Chai assertion library
-// Used to verify that expected results are correct
+// ==========================================================
+// IMPORT LIBRARIES
+// ==========================================================
+
+// Chai assertion library
+// Used to compare actual results with expected results
 const { expect } = require("chai");
 
-// Import Ethers.js from Hardhat
-// Used to deploy and interact with smart contracts
+// Hardhat ethers library
+// Used for deploying contracts and interacting with them
 const { ethers } = require("hardhat");
 
-// Test suite for the LandSaleEscrow contract
+
+// ==========================================================
+// TEST SUITE
+// ==========================================================
+
 describe("LandSaleEscrow", function () {
 
-  // Variables accessible throughout the test suite
+  // Contract instance
   let contract;
+
+  // Test accounts
   let registrar;
   let seller;
   let buyer;
 
-  // Runs before every test case
+  // ========================================================
+  // BEFORE EACH TEST
+  // ========================================================
+
   beforeEach(async function () {
 
-    // Get three test accounts from Hardhat
-    // registrar = contract deployer/admin
-    // seller = land owner
-    // buyer = person purchasing land
+    // Get three blockchain accounts
+    // Account[0] = Registrar
+    // Account[1] = Seller
+    // Account[2] = Buyer
     [registrar, seller, buyer] =
       await ethers.getSigners();
 
-    // Get the contract factory
-    // A factory is used to deploy contract instances
+    // Get contract factory
     const LandSaleEscrow =
       await ethers.getContractFactory(
         "LandSaleEscrow"
       );
 
-    // Deploy a fresh contract before each test
+    // Deploy fresh contract before every test
     contract =
       await LandSaleEscrow.deploy();
 
-    // Display account information
-    console.log("\n=================================");
-    console.log("Contract deployed");
+    console.log("\n==================================");
+    console.log("Contract Deployed");
     console.log("Registrar:", registrar.address);
     console.log("Seller:", seller.address);
     console.log("Buyer:", buyer.address);
-    console.log("=================================\n");
+    console.log("==================================\n");
   });
 
-  // Test Case 1:
-  // Verify that land registration works correctly
-  it("Should register land", async function () {
+  // ========================================================
+  // TEST 1
+  // Seller Registers Land
+  // ========================================================
 
-    console.log("Registering Land...");
+  it("Seller should register land", async function () {
 
-    // Seller registers a new land
-    await contract.connect(seller)
-      .registerLand(
-        "Musanze",                 // land location
-        500,                       // land area
-        ethers.parseEther("1")     // price = 1 ETH
-      );
-
-    // Retrieve land information using Land ID = 1
-    const land = await contract.getLand(1);
-
-    // Display stored land information
-    console.log("\nLAND DETAILS");
-    console.log("------------------------");
-    console.log("Land ID:", land.landId.toString());
-    console.log("Location:", land.location);
-    console.log("Area:", land.area.toString());
-    console.log("Owner:", land.owner);
-
-    // Convert Wei to ETH for readability
-    console.log(
-      "Price:",
-      ethers.formatEther(land.price),
-      "ETH"
-    );
-
-    console.log("For Sale:", land.forSale);
-    console.log("------------------------\n");
-
-    // Verify that seller became the owner
-    expect(land.owner)
-      .to.equal(seller.address);
-  });
-
-  // Test Case 2:
-  // Verify complete escrow workflow
-  it("Should complete land sale", async function () {
-
-    console.log("\nSTEP 1: Register Land");
-
-    // Seller registers a land
     await contract.connect(seller)
       .registerLand(
         "Musanze",
@@ -99,136 +70,373 @@ describe("LandSaleEscrow", function () {
         ethers.parseEther("1")
       );
 
-    // Read registered land information
-    let land = await contract.getLand(1);
+    const land =
+      await contract.getLand(1);
 
-    console.log("Current Owner:", land.owner);
+    console.log("Land Registered:");
+    console.log("Location:", land.location);
+    console.log("Owner:", land.owner);
 
-    console.log("\nSTEP 2: List Land For Sale");
+    expect(
+      land.owner
+    ).to.equal(
+      seller.address
+    );
+  });
 
-    // Seller lists land for sale
+  // ========================================================
+  // TEST 2
+  // Contract Emits Registration Event
+  // ========================================================
+
+  it("Should notify registrar when land is registered", async function () {
+
+    await expect(
+
+      contract.connect(seller)
+        .registerLand(
+          "Musanze",
+          500,
+          ethers.parseEther("1")
+        )
+
+    )
+      .to.emit(
+        contract,
+        "LandRegistered"
+      );
+  });
+
+  // ========================================================
+  // TEST 3
+  // Registrar Approves Land Registration
+  // ========================================================
+
+  it("Registrar should approve land registration", async function () {
+
+    await contract.connect(seller)
+      .registerLand(
+        "Musanze",
+        500,
+        ethers.parseEther("1")
+      );
+
+    await contract
+      .approveLandRegistration(1);
+
+    const land =
+      await contract.getLand(1);
+
+    console.log(
+      "Approved:",
+      land.approved
+    );
+
+    expect(
+      land.approved
+    ).to.equal(true);
+  });
+
+  // ========================================================
+  // TEST 4
+  // Seller Lists Approved Land
+  // ========================================================
+
+  it("Seller should list approved land for sale", async function () {
+
+    await contract.connect(seller)
+      .registerLand(
+        "Musanze",
+        500,
+        ethers.parseEther("1")
+      );
+
+    await contract
+      .approveLandRegistration(1);
+
     await contract.connect(seller)
       .listLandForSale(
-        1,                         // land ID
-        ethers.parseEther("1")     // selling price
-      );
-
-    // Read updated land information
-    land = await contract.getLand(1);
-
-    console.log("For Sale:", land.forSale);
-
-    console.log(
-      "Price:",
-      ethers.formatEther(land.price),
-      "ETH"
-    );
-
-    console.log("\nSTEP 3: Buyer Purchases Land");
-
-    // Buyer deposits 1 ETH into escrow
-    await contract.connect(buyer)
-      .buyLand(
         1,
-        {
-          // ETH sent with transaction
-          value:
-          ethers.parseEther("1")
-        }
+        ethers.parseEther("2")
       );
 
-    // Retrieve sale information
-    const sale =
-      await contract.getSale(1);
-
-    console.log("\nSALE DETAILS");
-    console.log("------------------------");
-
-    // Seller address
-    console.log("Seller:", sale.seller);
-
-    // Buyer address
-    console.log("Buyer:", sale.buyer);
-
-    // Display amount paid
-    console.log(
-      "Amount Paid:",
-      ethers.formatEther(
-        sale.amountPaid
-      ),
-      "ETH"
-    );
-
-    // Sale approval status
-    console.log("Approved:", sale.approved);
-
-    // Sale completion status
-    console.log("Completed:", sale.completed);
-
-    console.log("------------------------");
-
-    console.log("\nSTEP 4: Registrar Approves Sale");
-
-    // Registrar approves the sale
-    // Ownership transfers to buyer
-    // Payment is released to seller
-    await contract.approveSale(1);
-
-    // Retrieve updated land details
-    land = await contract.getLand(1);
-
-    console.log("\nUPDATED LAND DETAILS");
-    console.log("------------------------");
-
-    console.log(
-      "Land ID:",
-      land.landId.toString()
-    );
-
-    console.log(
-      "Location:",
-      land.location
-    );
-
-    console.log(
-      "Area:",
-      land.area.toString()
-    );
-
-    // New owner should be buyer
-    console.log(
-      "New Owner:",
-      land.owner
-    );
-
-    console.log(
-      "Price:",
-      ethers.formatEther(
-        land.price
-      ),
-      "ETH"
-    );
+    const land =
+      await contract.getLand(1);
 
     console.log(
       "For Sale:",
       land.forSale
     );
 
-    console.log("------------------------");
+    expect(
+      land.forSale
+    ).to.equal(true);
+  });
 
-    // Get total completed transactions
-    const txCount =
-      await contract.getTransactionCount();
+  // ========================================================
+  // TEST 5
+  // Prevent Duplicate Registration
+  // ========================================================
+
+  it("Seller cannot register same land twice", async function () {
+
+    await contract.connect(seller)
+      .registerLand(
+        "Musanze",
+        500,
+        ethers.parseEther("1")
+      );
+
+    await expect(
+
+      contract.connect(seller)
+        .registerLand(
+          "Musanze",
+          500,
+          ethers.parseEther("1")
+        )
+
+    ).to.be.revertedWith(
+      "Land already registered"
+    );
+  });
+
+  // ========================================================
+  // TEST 6
+  // Seller Registers Second Land
+  // ========================================================
+
+  it("Seller can register second land", async function () {
+
+    await contract.connect(seller)
+      .registerLand(
+        "Musanze",
+        500,
+        ethers.parseEther("1")
+      );
+
+    await contract.connect(seller)
+      .registerLand(
+        "Kigali",
+        1000,
+        ethers.parseEther("2")
+      );
+
+    const land2 =
+      await contract.getLand(2);
 
     console.log(
-      "\nTransaction History Count:",
-      txCount.toString()
+      "Second Land:",
+      land2.location
     );
 
-    // Verify ownership was transferred
+    expect(
+      land2.location
+    ).to.equal(
+      "Kigali"
+    );
+  });
+
+  // ========================================================
+  // TEST 7
+  // Buyer Pays For Land
+  // ========================================================
+
+  it("Buyer should pay for land", async function () {
+
+    await contract.connect(seller)
+      .registerLand(
+        "Musanze",
+        500,
+        ethers.parseEther("1")
+      );
+
+    await contract
+      .approveLandRegistration(1);
+
+    await contract.connect(seller)
+      .listLandForSale(
+        1,
+        ethers.parseEther("1")
+      );
+
+    await contract.connect(buyer)
+      .buyLand(
+        1,
+        {
+          value:
+          ethers.parseEther("1")
+        }
+      );
+
+    const sale =
+      await contract.getSale(1);
+
+    console.log(
+      "Buyer:",
+      sale.buyer
+    );
+
+    expect(
+      sale.buyer
+    ).to.equal(
+      buyer.address
+    );
+  });
+
+  // ========================================================
+  // TEST 8
+  // Registrar Approves Payment
+  // ========================================================
+
+  it("Registrar should approve payment", async function () {
+
+    await contract.connect(seller)
+      .registerLand(
+        "Musanze",
+        500,
+        ethers.parseEther("1")
+      );
+
+    await contract
+      .approveLandRegistration(1);
+
+    await contract.connect(seller)
+      .listLandForSale(
+        1,
+        ethers.parseEther("1")
+      );
+
+    await contract.connect(buyer)
+      .buyLand(
+        1,
+        {
+          value:
+          ethers.parseEther("1")
+        }
+      );
+
+    await contract
+      .approvePayment(1);
+
+    const sale =
+      await contract.getSale(1);
+
+    console.log(
+      "Payment Approved:",
+      sale.paymentApproved
+    );
+
+    expect(
+      sale.paymentApproved
+    ).to.equal(true);
+  });
+
+  // ========================================================
+  // TEST 9
+  // Seller Withdraws Payment
+  // ========================================================
+
+  it("Seller should withdraw payment", async function () {
+
+    await contract.connect(seller)
+      .registerLand(
+        "Musanze",
+        500,
+        ethers.parseEther("1")
+      );
+
+    await contract
+      .approveLandRegistration(1);
+
+    await contract.connect(seller)
+      .listLandForSale(
+        1,
+        ethers.parseEther("1")
+      );
+
+    await contract.connect(buyer)
+      .buyLand(
+        1,
+        {
+          value:
+          ethers.parseEther("1")
+        }
+      );
+
+    await contract
+      .approvePayment(1);
+
+    await contract.connect(seller)
+      .withdrawPayment(1);
+
+    const sale =
+      await contract.getSale(1);
+
+    console.log(
+      "Seller Paid:",
+      sale.sellerPaid
+    );
+
+    expect(
+      sale.sellerPaid
+    ).to.equal(true);
+  });
+
+  // ========================================================
+  // TEST 10
+  // Ownership Transfer
+  // ========================================================
+
+  it("Registrar can transfer ownership", async function () {
+
+    await contract.connect(seller)
+      .registerLand(
+        "Musanze",
+        500,
+        ethers.parseEther("1")
+      );
+
+    await contract
+      .approveLandRegistration(1);
+
+    await contract.connect(seller)
+      .listLandForSale(
+        1,
+        ethers.parseEther("1")
+      );
+
+    await contract.connect(buyer)
+      .buyLand(
+        1,
+        {
+          value:
+          ethers.parseEther("1")
+        }
+      );
+
+    await contract
+      .approvePayment(1);
+
+    await contract.connect(seller)
+      .withdrawPayment(1);
+
+    await contract
+      .transferOwnership(1);
+
+    const land =
+      await contract.getLand(1);
+
+    console.log(
+      "New Owner:",
+      land.owner
+    );
+
     expect(
       land.owner
-    ).to.equal(buyer.address);
+    ).to.equal(
+      buyer.address
+    );
   });
 
 });
