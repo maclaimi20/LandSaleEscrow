@@ -1,464 +1,535 @@
 // SPDX-License-Identifier: MIT
+
+// Solidity compiler version
 pragma solidity ^0.8.28;
+
+// Import LandHistory contract
+// Used to record completed transactions
+import "./LandHistory.sol";
+
+// =====================================================
+// LAND SALE ESCROW CONTRACT
+// =====================================================
+// This contract simulates a land sale process.
+//
+// Actors:
+// 1. Registrar (Admin)
+// 2. Seller (Land Owner)
+// 3. Buyer
+//
+// Workflow:
+// Seller registers land
+// Registrar approves registration
+// Seller lists land for sale
+// Buyer pays for land
+// Registrar approves payment
+// Seller withdraws payment
+// Registrar transfers ownership
+// Transaction recorded in LandHistory
+// =====================================================
 
 contract LandSaleEscrow {
 
-    // =====================================================
-    // STATE VARIABLES
-    // =====================================================
 
-    // Contract administrator (land registrar)
-    address public registrar;
+// =================================================
+// STATE VARIABLES
+// =================================================
 
-    // Counter for registered lands
-    uint256 public landCounter;
+// Registrar address
+address public registrar;
 
-    // Counter for completed transactions
-    uint256 public transactionCounter;
+// Counter for land IDs
+uint256 public landCounter;
 
-    // Used to prevent duplicate land registration
-    mapping(bytes32 => bool) public registeredLands;
+// Counter for transaction IDs
+uint256 public transactionCounter;
 
-    // =====================================================
-    // STRUCTS
-    // =====================================================
+// Reference to LandHistory contract
+LandHistory public historyContract;
 
-    struct Land {
-        uint256 landId;
-        string location;
-        uint256 area;
-        address owner;
-        uint256 price;
+// Used to prevent duplicate land registration
+mapping(bytes32 => bool) public registeredLands;
 
-        bool registered;
-        bool approved;
-        bool forSale;
-    }
 
-    struct Sale {
-        uint256 landId;
+// =================================================
+// CONSTRUCTOR
+// =================================================
+// Runs only once during deployment
 
-        address seller;
-        address buyer;
+constructor() {
 
-        uint256 amountPaid;
+    // Contract deployer becomes registrar
+    registrar = msg.sender;
 
-        bool paymentApproved;
-        bool sellerPaid;
-        bool ownershipTransferred;
-    }
+    // Deploy LandHistory contract
+    historyContract = new LandHistory();
+}
 
-    struct TransactionHistory {
-        uint256 transactionId;
-        uint256 landId;
 
-        address previousOwner;
-        address newOwner;
+// =================================================
+// LAND STRUCT
+// =================================================
+// Stores land information
 
-        uint256 salePrice;
-        uint256 timestamp;
-    }
+struct Land {
 
-    // =====================================================
-    // STORAGE
-    // =====================================================
+    uint256 landId;
 
-    mapping(uint256 => Land) public lands;
+    string location;
 
-    mapping(uint256 => Sale) public sales;
+    uint256 area;
 
-    TransactionHistory[] public transactionHistory;
+    address owner;
 
-    // =====================================================
-    // EVENTS
-    // =====================================================
+    uint256 price;
 
-    event LandRegistered(
-        uint256 landId,
-        address owner,
-        string location
+    bool registered;
+
+    bool approved;
+
+    bool forSale;
+}
+
+
+// =================================================
+// SALE STRUCT
+// =================================================
+// Stores sale information
+
+struct Sale {
+
+    uint256 landId;
+
+    address seller;
+
+    address buyer;
+
+    uint256 amountPaid;
+
+    bool paymentApproved;
+
+    bool sellerPaid;
+
+    bool ownershipTransferred;
+}
+
+
+// =================================================
+// MAPPINGS
+// =================================================
+
+// landId => Land
+mapping(uint256 => Land) public lands;
+
+// landId => Sale
+mapping(uint256 => Sale) public sales;
+
+
+// =================================================
+// EVENTS
+// =================================================
+
+event LandRegistered(
+    uint256 landId,
+    address owner,
+    string location
+);
+
+event LandApproved(
+    uint256 landId
+);
+
+event LandListed(
+    uint256 landId,
+    uint256 price
+);
+
+event PaymentDeposited(
+    uint256 landId,
+    address buyer,
+    uint256 amount
+);
+
+event PaymentApproved(
+    uint256 landId
+);
+
+event SellerPaid(
+    uint256 landId,
+    uint256 amount
+);
+
+event OwnershipTransferred(
+    uint256 landId,
+    address oldOwner,
+    address newOwner
+);
+
+
+// =================================================
+// MODIFIERS
+// =================================================
+
+// Registrar only
+modifier onlyRegistrar() {
+
+    require(
+        msg.sender == registrar,
+        "Only registrar allowed"
     );
 
-    event LandApproved(
-        uint256 landId
+    _;
+}
+
+// Land owner only
+modifier onlyLandOwner(
+    uint256 _landId
+) {
+
+    require(
+        lands[_landId].owner ==
+        msg.sender,
+        "Not land owner"
     );
 
-    event LandListed(
-        uint256 landId,
-        uint256 price
+    _;
+}
+
+
+// =================================================
+// REGISTER LAND
+// =================================================
+
+function registerLand(
+    string memory _location,
+    uint256 _area,
+    uint256 _price
+)
+    public
+{
+    // Generate unique fingerprint
+
+    bytes32 landKey =
+        keccak256(
+            abi.encodePacked(
+                _location,
+                _area,
+                msg.sender
+            )
+        );
+
+    // Prevent duplicate registration
+
+    require(
+        !registeredLands[landKey],
+        "Land already registered"
     );
 
-    event PaymentDeposited(
-        uint256 landId,
-        address buyer,
-        uint256 amount
+    // Create new land ID
+
+    landCounter++;
+
+    // Store land
+
+    lands[landCounter] = Land({
+
+        landId: landCounter,
+
+        location: _location,
+
+        area: _area,
+
+        owner: msg.sender,
+
+        price: _price,
+
+        registered: true,
+
+        approved: false,
+
+        forSale: false
+    });
+
+    // Mark as registered
+
+    registeredLands[landKey] = true;
+
+    emit LandRegistered(
+        landCounter,
+        msg.sender,
+        _location
+    );
+}
+
+
+// =================================================
+// APPROVE LAND REGISTRATION
+// =================================================
+
+function approveLandRegistration(
+    uint256 _landId
+)
+    public
+    onlyRegistrar
+{
+    require(
+        lands[_landId].registered,
+        "Land not found"
     );
 
-    event PaymentApproved(
-        uint256 landId
+    lands[_landId].approved = true;
+
+    emit LandApproved(
+        _landId
+    );
+}
+
+
+// =================================================
+// LIST LAND FOR SALE
+// =================================================
+
+function listLandForSale(
+    uint256 _landId,
+    uint256 _price
+)
+    public
+    onlyLandOwner(_landId)
+{
+    require(
+        lands[_landId].approved,
+        "Land not approved"
     );
 
-    event SellerPaid(
-        uint256 landId,
-        uint256 amount
+    lands[_landId].forSale = true;
+
+    lands[_landId].price = _price;
+
+    emit LandListed(
+        _landId,
+        _price
+    );
+}
+
+
+// =================================================
+// BUY LAND
+// =================================================
+// Buyer sends ETH to escrow
+
+function buyLand(
+    uint256 _landId
+)
+    public
+    payable
+{
+    Land storage land =
+        lands[_landId];
+
+    require(
+        land.forSale,
+        "Land not for sale"
     );
 
-    event OwnershipTransferred(
-        uint256 landId,
-        address oldOwner,
-        address newOwner
+    require(
+        msg.value ==
+        land.price,
+        "Incorrect payment"
     );
 
-    // =====================================================
-    // CONSTRUCTOR
-    // =====================================================
+    sales[_landId] = Sale({
 
-    constructor() {
-        registrar = msg.sender;
-    }
+        landId: _landId,
 
-    // =====================================================
-    // MODIFIERS
-    // =====================================================
+        seller: land.owner,
 
-    modifier onlyRegistrar() {
-        require(
-            msg.sender == registrar,
-            "Only registrar allowed"
-        );
-        _;
-    }
+        buyer: msg.sender,
 
-    modifier onlyLandOwner(
-        uint256 _landId
-    ) {
-        require(
-            lands[_landId].owner ==
-            msg.sender,
-            "Not land owner"
-        );
-        _;
-    }
+        amountPaid: msg.value,
 
-    // =====================================================
-    // LAND REGISTRATION
-    // =====================================================
+        paymentApproved: false,
 
-    function registerLand(
-        string memory _location,
-        uint256 _area,
-        uint256 _price
-    )
-        public
-    {
-        bytes32 landKey =
-            keccak256(
-                abi.encodePacked(
-                    _location,
-                    _area,
-                    msg.sender
-                )
-            );
+        sellerPaid: false,
 
-        require(
-            !registeredLands[landKey],
-            "Land already registered"
-        );
+        ownershipTransferred: false
+    });
 
-        landCounter++;
+    emit PaymentDeposited(
+        _landId,
+        msg.sender,
+        msg.value
+    );
+}
 
-        lands[landCounter] = Land({
-            landId: landCounter,
-            location: _location,
-            area: _area,
-            owner: msg.sender,
-            price: _price,
-            registered: true,
-            approved: false,
-            forSale: false
-        });
 
-        registeredLands[landKey] = true;
+// =================================================
+// APPROVE PAYMENT
+// =================================================
 
-        emit LandRegistered(
-            landCounter,
-            msg.sender,
-            _location
-        );
-    }
+function approvePayment(
+    uint256 _landId
+)
+    public
+    onlyRegistrar
+{
+    sales[_landId]
+        .paymentApproved = true;
 
-    // =====================================================
-    // REGISTRAR APPROVES LAND
-    // =====================================================
+    emit PaymentApproved(
+        _landId
+    );
+}
 
-    function approveLandRegistration(
-        uint256 _landId
-    )
-        public
-        onlyRegistrar
-    {
-        require(
-            lands[_landId].registered,
-            "Land not found"
-        );
 
-        lands[_landId].approved = true;
+// =================================================
+// SELLER WITHDRAWS PAYMENT
+// =================================================
 
-        emit LandApproved(
-            _landId
-        );
-    }
+function withdrawPayment(
+    uint256 _landId
+)
+    public
+{
+    Sale storage sale =
+        sales[_landId];
 
-    // =====================================================
-    // OWNER LISTS LAND FOR SALE
-    // =====================================================
+    require(
+        msg.sender ==
+        sale.seller,
+        "Not seller"
+    );
 
-    function listLandForSale(
-        uint256 _landId,
-        uint256 _price
-    )
-        public
-        onlyLandOwner(_landId)
-    {
-        require(
-            lands[_landId].approved,
-            "Land not approved"
-        );
+    require(
+        sale.paymentApproved,
+        "Payment not approved"
+    );
 
-        lands[_landId].forSale = true;
+    require(
+        !sale.sellerPaid,
+        "Already paid"
+    );
 
-        lands[_landId].price =
-            _price;
+    sale.sellerPaid = true;
 
-        emit LandListed(
-            _landId,
-            _price
-        );
-    }
+    payable(
+        sale.seller
+    ).transfer(
+        sale.amountPaid
+    );
 
-    // =====================================================
-    // BUYER DEPOSITS PAYMENT
-    // =====================================================
+    emit SellerPaid(
+        _landId,
+        sale.amountPaid
+    );
+}
 
-    function buyLand(
-        uint256 _landId
-    )
-        public
-        payable
-    {
-        Land storage land =
-            lands[_landId];
 
-        require(
-            land.forSale,
-            "Land not for sale"
-        );
+// =================================================
+// TRANSFER OWNERSHIP
+// =================================================
 
-        require(
-            msg.value ==
-            land.price,
-            "Incorrect payment"
-        );
+function transferOwnership(
+    uint256 _landId
+)
+    public
+    onlyRegistrar
+{
+    Sale storage sale =
+        sales[_landId];
 
-        sales[_landId] = Sale({
-            landId: _landId,
-            seller: land.owner,
-            buyer: msg.sender,
-            amountPaid: msg.value,
-            paymentApproved: false,
-            sellerPaid: false,
-            ownershipTransferred: false
-        });
+    Land storage land =
+        lands[_landId];
 
-        emit PaymentDeposited(
-            _landId,
-            msg.sender,
-            msg.value
-        );
-    }
+    require(
+        sale.paymentApproved,
+        "Payment not approved"
+    );
 
-    // =====================================================
-    // REGISTRAR APPROVES PAYMENT
-    // =====================================================
+    require(
+        sale.sellerPaid,
+        "Seller not paid"
+    );
 
-    function approvePayment(
-        uint256 _landId
-    )
-        public
-        onlyRegistrar
-    {
-        Sale storage sale =
-            sales[_landId];
+    require(
+        !sale.ownershipTransferred,
+        "Already transferred"
+    );
 
-        require(
-            sale.buyer != address(0),
-            "No buyer"
-        );
+    address oldOwner =
+        land.owner;
 
-        sale.paymentApproved =
-            true;
+    // Transfer ownership
 
-        emit PaymentApproved(
-            _landId
-        );
-    }
+    land.owner =
+        sale.buyer;
 
-    // =====================================================
-    // SELLER WITHDRAWS PAYMENT
-    // =====================================================
+    land.forSale = false;
 
-    function withdrawPayment(
-        uint256 _landId
-    )
-        public
-    {
-        Sale storage sale =
-            sales[_landId];
+    sale.ownershipTransferred = true;
 
-        require(
-            msg.sender ==
-            sale.seller,
-            "Not seller"
-        );
+    // Create transaction ID
 
-        require(
-            sale.paymentApproved,
-            "Payment not approved"
-        );
+    transactionCounter++;
 
-        require(
-            !sale.sellerPaid,
-            "Already paid"
-        );
+    // Save transaction in LandHistory
 
-        sale.sellerPaid = true;
+    historyContract.addRecord(
+        transactionCounter,
+        _landId,
+        oldOwner,
+        sale.buyer,
+        sale.amountPaid
+    );
 
-        payable(
-            sale.seller
-        ).transfer(
-            sale.amountPaid
-        );
+    emit OwnershipTransferred(
+        _landId,
+        oldOwner,
+        sale.buyer
+    );
+}
 
-        emit SellerPaid(
-            _landId,
-            sale.amountPaid
-        );
-    }
 
-    // =====================================================
-    // REGISTRAR TRANSFERS OWNERSHIP
-    // =====================================================
+// =================================================
+// GET LAND DETAILS
+// =================================================
 
-    function transferOwnership(
-        uint256 _landId
-    )
-        public
-        onlyRegistrar
-    {
-        Sale storage sale =
-            sales[_landId];
+function getLand(
+    uint256 _landId
+)
+    public
+    view
+    returns (Land memory)
+{
+    return lands[_landId];
+}
 
-        Land storage land =
-            lands[_landId];
 
-        require(
-            sale.paymentApproved,
-            "Payment not approved"
-        );
+// =================================================
+// GET SALE DETAILS
+// =================================================
 
-        require(
-            sale.sellerPaid,
-            "Seller not paid"
-        );
+function getSale(
+    uint256 _landId
+)
+    public
+    view
+    returns (Sale memory)
+{
+    return sales[_landId];
+}
 
-        require(
-            !sale.ownershipTransferred,
-            "Already transferred"
-        );
 
-        address oldOwner =
-            land.owner;
+// =================================================
+// GET TRANSACTION COUNT
+// =================================================
 
-        land.owner =
-            sale.buyer;
+function getTransactionCount()
+    public
+    view
+    returns (uint256)
+{
+    return transactionCounter;
+}
 
-        land.forSale =
-            false;
 
-        sale.ownershipTransferred =
-            true;
-
-        transactionCounter++;
-
-        transactionHistory.push(
-            TransactionHistory({
-                transactionId:
-                    transactionCounter,
-                landId:
-                    _landId,
-                previousOwner:
-                    oldOwner,
-                newOwner:
-                    sale.buyer,
-                salePrice:
-                    sale.amountPaid,
-                timestamp:
-                    block.timestamp
-            })
-        );
-
-        emit OwnershipTransferred(
-            _landId,
-            oldOwner,
-            sale.buyer
-        );
-    }
-
-    // =====================================================
-    // VIEW FUNCTIONS
-    // =====================================================
-
-    function getLand(
-        uint256 _landId
-    )
-        public
-        view
-        returns (
-            Land memory
-        )
-    {
-        return lands[_landId];
-    }
-
-    function getSale(
-        uint256 _landId
-    )
-        public
-        view
-        returns (
-            Sale memory
-        )
-    {
-        return sales[_landId];
-    }
-
-    function getTransactionCount()
-        public
-        view
-        returns (
-            uint256
-        )
-    {
-        return transactionHistory.length;
-    }
-
-    function getContractBalance()
-        public
-        view
-        returns (
-            uint256
-        )
-    {
-        return address(this).balance;
-    }
 }
